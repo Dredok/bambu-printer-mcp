@@ -153,6 +153,41 @@ function assertBambuStudioSlicerSupport(listToolsResult) {
   );
 }
 
+test("embedding guardrails restrict the tool surface and reject per-call credentials", async (t) => {
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [SERVER_ENTRY],
+    env: {
+      ...process.env,
+      MCP_TRANSPORT: "stdio",
+      MCP_TOOL_ALLOWLIST: "get_printer_status,get_stl_info",
+      MCP_REJECT_CREDENTIAL_ARGS: "true",
+      BAMBU_PRINTER_HOST: "127.0.0.1",
+      BAMBU_SERIAL: "TEST_SERIAL",
+      BAMBU_TOKEN: "TEST_TOKEN",
+    },
+    stderr: "pipe",
+  });
+
+  const client = createClient();
+  t.after(async () => { await closeTransport(transport); });
+  await client.connect(transport);
+
+  const tools = await client.listTools();
+  assert.deepEqual(tools.tools.map((tool) => tool.name), ["get_printer_status", "get_stl_info"]);
+  const statusTool = tools.tools.find((tool) => tool.name === "get_printer_status");
+  assert.deepEqual(statusTool.inputSchema.properties, {});
+
+  await assert.rejects(
+    client.callTool({ name: "set_light", arguments: { state: "on" } }),
+    /disabled by MCP_TOOL_ALLOWLIST/
+  );
+  await assert.rejects(
+    client.callTool({ name: "get_printer_status", arguments: { host: "192.0.2.1" } }),
+    /Connection argument 'host' is disabled/
+  );
+});
+
 // Canonical schema contracts for BambuStudio slicer options on slice_stl.
 // Each entry: [property_name, expected_json_type, description_must_contain]
 // Description fragments should be domain-stable keywords, not exact phrasing.

@@ -9,7 +9,8 @@ import {
   ListToolsRequestSchema,
   CallToolRequestSchema,
   ErrorCode,
-  McpError
+  McpError,
+  type Tool
 } from "@modelcontextprotocol/sdk/types.js";
 import dotenv from "dotenv";
 import fs from "fs";
@@ -45,6 +46,79 @@ const DEFAULT_BAMBU_MODEL =
   "";
 const DEFAULT_BED_TYPE = process.env.BED_TYPE?.trim().toLowerCase() || "textured_plate";
 const DEFAULT_NOZZLE_DIAMETER = process.env.NOZZLE_DIAMETER?.trim() || "0.4";
+
+const CONNECTION_ARGUMENT_NAMES = new Set([
+  "host",
+  "bambu_serial",
+  "bambu_token",
+  "dev_id",
+  "dev_ip",
+  "password",
+  "username",
+]);
+
+function parseToolAllowlist(rawValue = process.env.MCP_TOOL_ALLOWLIST): Set<string> | null {
+  if (!rawValue?.trim()) return null;
+
+  const names = rawValue
+    .split(",")
+    .map((name) => name.trim())
+    .filter(Boolean);
+
+  return new Set(names);
+}
+
+function rejectCredentialArgumentsEnabled(): boolean {
+  return /^(1|true|yes)$/i.test(process.env.MCP_REJECT_CREDENTIAL_ARGS?.trim() || "");
+}
+
+function applyToolPolicy(tools: Tool[]): Tool[] {
+  const allowlist = parseToolAllowlist();
+  const rejectCredentialArguments = rejectCredentialArgumentsEnabled();
+
+  return tools
+    .filter((tool) => allowlist === null || allowlist.has(tool.name))
+    .map((tool) => {
+      if (!rejectCredentialArguments) return tool;
+
+      const properties = Object.fromEntries(
+        Object.entries(tool.inputSchema.properties || {}).filter(
+          ([name]) => !CONNECTION_ARGUMENT_NAMES.has(name)
+        )
+      );
+      const required = (tool.inputSchema.required || []).filter(
+        (name) => !CONNECTION_ARGUMENT_NAMES.has(name)
+      );
+
+      return {
+        ...tool,
+        inputSchema: {
+          ...tool.inputSchema,
+          properties,
+          ...(required.length > 0 ? { required } : { required: undefined }),
+        },
+      };
+    });
+}
+
+function assertToolCallAllowed(name: string, args: Record<string, unknown> | undefined): void {
+  const allowlist = parseToolAllowlist();
+  if (allowlist !== null && !allowlist.has(name)) {
+    throw new McpError(ErrorCode.InvalidRequest, `Tool is disabled by MCP_TOOL_ALLOWLIST: ${name}`);
+  }
+
+  if (!rejectCredentialArgumentsEnabled() || !args) return;
+
+  const suppliedCredentialArgument = Object.keys(args).find((argumentName) =>
+    CONNECTION_ARGUMENT_NAMES.has(argumentName)
+  );
+  if (suppliedCredentialArgument) {
+    throw new McpError(
+      ErrorCode.InvalidRequest,
+      `Connection argument '${suppliedCredentialArgument}' is disabled; use server-side environment configuration`
+    );
+  }
+}
 
 const VALID_BAMBU_MODELS = ["p1s", "p1p", "p2s", "x1c", "x1e", "a1", "a1mini", "h2d", "h2s", "h2c"] as const;
 type BambuModel = typeof VALID_BAMBU_MODELS[number];
@@ -1800,7 +1874,7 @@ class BambuPrinterMCPServer {
   setupToolHandlers() {
     this.server.setRequestHandler(ListToolsRequestSchema, async () => {
       return {
-        tools: [
+        tools: applyToolPolicy([
           {
             name: "get_printer_status",
             description: "Get the current status of the Bambu Lab printer",
@@ -2655,12 +2729,13 @@ class BambuPrinterMCPServer {
               required: ["stl_path", "operations"]
             }
           }
-        ]
+        ])
       };
     });
 
     this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const { name, arguments: args } = request.params;
+      assertToolCallAllowed(name, args);
 
       const host = String(args?.host || DEFAULT_HOST);
       const bambuSerial = String(args?.bambu_serial || DEFAULT_BAMBU_SERIAL);
