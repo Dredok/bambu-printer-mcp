@@ -196,6 +196,10 @@ TEMP_DIR=/tmp/bambu-mcp-temp      # Directory for intermediate files. Created au
 # --- MCP transport ---
 MCP_TRANSPORT=stdio               # Options: stdio (default), streamable-http
 
+# --- Optional embedding guardrails ---
+MCP_TOOL_ALLOWLIST=               # Comma-separated tool names; unset preserves the full surface
+MCP_REJECT_CREDENTIAL_ARGS=false  # Hide/reject per-call connection credentials when true
+
 # --- Streamable HTTP transport (only used when MCP_TRANSPORT=streamable-http) ---
 MCP_HTTP_HOST=127.0.0.1
 MCP_HTTP_PORT=3000
@@ -223,6 +227,8 @@ BLENDER_MCP_BRIDGE_COMMAND=       # Shell command to invoke your Blender MCP bri
 | `SLICER_PROFILE` | | No | Path to a slicer profile or config file |
 | `TEMP_DIR` | `./temp` | No | Directory for intermediate files |
 | `MCP_TRANSPORT` | `stdio` | No | Transport mode: `stdio` or `streamable-http` |
+| `MCP_TOOL_ALLOWLIST` | | No | Comma-separated list of tool names to expose and accept. Calls to every other tool are rejected. Unset preserves the full tool surface. |
+| `MCP_REJECT_CREDENTIAL_ARGS` | `false` | No | When true, connection arguments such as `host`, `bambu_serial`, and `bambu_token` are removed from tool schemas and rejected if supplied. Configure them server-side instead. |
 | `MCP_HTTP_HOST` | `127.0.0.1` | No | HTTP bind address (HTTP transport only) |
 | `MCP_HTTP_PORT` | `3000` | No | HTTP port (HTTP transport only) |
 | `MCP_HTTP_PATH` | `/mcp` | No | HTTP endpoint path (HTTP transport only) |
